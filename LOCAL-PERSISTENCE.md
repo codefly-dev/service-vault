@@ -67,3 +67,24 @@ source reconnection through the UI, and sync before/after restart remain the
 coordinated rollout in https://github.com/obin-ai/core-solutions/issues/133.
 No shared Wiki process, container, volume, or encrypted state is changed by these
 tests. Already-lost dev keys remain unrecoverable.
+
+### Qualify a runtime image before publication
+
+Build the owner recipe for the target architecture with Buildx and load it
+locally. Pass the resulting **repository digest** to the candidate safety tests. They
+exercise the full Docker lifecycle, restart with custody, read-back of
+ciphertext and KV data, refusal to initialize over saved state, and encrypted
+recovery keys. The ordinary image tests continue to assert the published
+digest.
+
+```sh
+docker buildx build --platform linux/arm64 --file Dockerfile.runtime --load --tag service-vault-runtime:candidate .
+VAULT_CANDIDATE_IMAGE="$(docker image inspect --format '{{index .RepoDigests 0}}' service-vault-runtime:candidate)" \
+  GOWORK=off go test -race -count=1 -run '^TestVaultRuntimeCandidateSafety$' .
+```
+
+For the vulnerability gate, export the same local image with `docker save`
+and give the archive to the release workflow's pinned Trivy using
+`image --input`, the same HIGH/CRITICAL threshold and exit code 1. Keep
+the resulting JSON and CycloneDX SBOM with the image ID and target platform.
+Both release architectures need their own reports.
