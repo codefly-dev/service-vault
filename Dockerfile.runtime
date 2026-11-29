@@ -27,8 +27,16 @@ ARG VAULT_VERSION
 RUN apk add --no-cache bash git
 COPY --from=ui /src /src
 WORKDIR /src
+# go-jose v3 is end-of-life and has no fixed release. Vault 2.0.3 imports it
+# directly, and through hashicorp/cap, vault-plugin-auth-jwt and
+# okta-sdk-golang v5. The patch moves Vault's own call sites to go-jose v4 the
+# way upstream Vault 2.2 did and its Okta call sites to the v6 SDK; the module
+# upgrades below take the remaining importers to releases built on v4.
+COPY runtime-patches/vault-2.0.3-drop-go-jose-v3.patch /patches/vault-2.0.3-drop-go-jose-v3.patch
+RUN git apply --verbose /patches/vault-2.0.3-drop-go-jose-v3.patch
 RUN --mount=type=cache,target=/go/pkg/mod \
-    go get google.golang.org/grpc@v1.83.2 github.com/apache/thrift@v0.24.0 github.com/go-jose/go-jose/v4@v4.1.9 golang.org/x/crypto@v0.58.0 golang.org/x/text@v0.43.0 golang.org/x/net@v0.62.0 github.com/klauspost/compress@v1.18.7 \
+    go get google.golang.org/grpc@v1.83.2 github.com/apache/thrift@v0.24.0 github.com/go-jose/go-jose/v4@v4.1.9 golang.org/x/crypto@v0.58.0 golang.org/x/text@v0.43.0 golang.org/x/net@v0.62.0 github.com/klauspost/compress@v1.18.7 github.com/hashicorp/cap@v0.15.0 github.com/hashicorp/vault-plugin-auth-jwt@v0.27.3 github.com/okta/okta-sdk-golang/v6@v6.1.7 \
+    && go mod tidy \
     && go mod download \
     && test "$(go list -m -f '{{.Version}}' google.golang.org/grpc)" = "v1.83.2" \
     && test "$(go list -m -f '{{.Version}}' github.com/apache/thrift)" = "v0.24.0" \
@@ -36,7 +44,10 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     && test "$(go list -m -f '{{.Version}}' golang.org/x/crypto)" = "v0.58.0" \
     && test "$(go list -m -f '{{.Version}}' golang.org/x/text)" = "v0.43.0" \
     && test "$(go list -m -f '{{.Version}}' github.com/klauspost/compress)" = "v1.18.7" \
-    && test "$(go list -m -f '{{.Version}}' golang.org/x/net)" = "v0.62.0"
+    && test "$(go list -m -f '{{.Version}}' golang.org/x/net)" = "v0.62.0" \
+    && test "$(go list -m -f '{{.Version}}' github.com/hashicorp/cap)" = "v0.15.0" \
+    && test "$(go list -m -f '{{.Version}}' github.com/hashicorp/vault-plugin-auth-jwt)" = "v0.27.3" \
+    && test "$(go list -m -f '{{.Version}}' github.com/okta/okta-sdk-golang/v6)" = "v6.1.7"
 ARG TARGETARCH
 ARG TARGETOS
 RUN --mount=type=cache,target=/go/pkg/mod \
@@ -44,7 +55,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     build_date="$(git show -s --format=%cI HEAD)" \
     && CGO_ENABLED=0 GOARCH="${TARGETARCH}" GOOS="${TARGETOS}" \
        go build -buildvcs=false -tags "vault ui" \
-       -ldflags "-X github.com/hashicorp/vault/version.GitCommit=${VAULT_COMMIT}+codefly.2 -X github.com/hashicorp/vault/version.BuildDate=${build_date} -X github.com/hashicorp/vault/version.Version=${VAULT_VERSION}" \
+       -ldflags "-X github.com/hashicorp/vault/version.GitCommit=${VAULT_COMMIT}+codefly.3 -X github.com/hashicorp/vault/version.BuildDate=${build_date} -X github.com/hashicorp/vault/version.Version=${VAULT_VERSION}" \
        -o bin/vault .
 RUN go version -m bin/vault | grep -F "go1.26.10" \
     && go version -m bin/vault | grep -F "google.golang.org/grpc" | grep -F "v1.83.2" \
@@ -53,6 +64,11 @@ RUN go version -m bin/vault | grep -F "go1.26.10" \
     && go version -m bin/vault | grep -F "golang.org/x/crypto" | grep -F "v0.58.0" \
     && go version -m bin/vault | grep -F "golang.org/x/text" | grep -F "v0.43.0" \
     && go version -m bin/vault | grep -F "golang.org/x/net" | grep -F "v0.62.0" \
+    && go version -m bin/vault | grep -F "github.com/hashicorp/cap" | grep -F "v0.15.0" \
+    && go version -m bin/vault | grep -F "github.com/hashicorp/vault-plugin-auth-jwt" | grep -F "v0.27.3" \
+    && go version -m bin/vault | grep -F "github.com/okta/okta-sdk-golang/v6" | grep -F "v6.1.7" \
+    && ! go version -m bin/vault | grep -F "github.com/go-jose/go-jose/v3" \
+    && ! go version -m bin/vault | grep -F "github.com/okta/okta-sdk-golang/v5" \
     && go version -m bin/vault | grep -F "github.com/hashicorp/vault/version.Version=${VAULT_VERSION}"
 
 FROM alpine:3.24.1@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
