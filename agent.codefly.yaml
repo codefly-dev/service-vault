@@ -1,7 +1,7 @@
 publisher: codefly.dev
 kind: codefly:service
 name: vault
-version: 0.0.45
+version: 0.0.46
 source:
   directory: .
   agent: codefly.dev/go:0.0.77
