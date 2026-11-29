@@ -174,11 +174,22 @@ install_access_token() {
 		fi
 		fail "vault rejects $token_variable and cannot install it: $reason. A rotated access token must be created in Vault (orphan, root policy) with the current one before the secret changes"
 	fi
-	printf '{"id":"%s","policies":["root"],"no_parent":true,"display_name":"codefly-access"}\n' "$token" |
-		VAULT_TOKEN="$root" vault write auth/token/create-orphan - >/dev/null 2>&1 || true
-	if ! VAULT_TOKEN="$token" vault token lookup >/dev/null 2>&1; then
-		fail "cannot install $token_variable as a vault token"
-	fi
+	# An unsealed raft node answers `vault status` before it has taken
+	# leadership, and refuses writes until then ("local node not active"), so
+	# the install is retried for as long as the server was given to start.
+	attempt=0
+	while :; do
+		printf '{"id":"%s","policies":["root"],"no_parent":true,"display_name":"codefly-access"}\n' "$token" |
+			VAULT_TOKEN="$root" vault write auth/token/create-orphan - >/dev/null 2>&1 || true
+		if VAULT_TOKEN="$token" vault token lookup >/dev/null 2>&1; then
+			break
+		fi
+		attempt=$((attempt + 1))
+		if [ "$attempt" -ge "$attempts" ]; then
+			fail "cannot install $token_variable as a vault token"
+		fi
+		sleep 1
+	done
 	echo "vault provisioning: installed the access token"
 }
 

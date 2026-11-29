@@ -1,0 +1,301 @@
+diff --git a/audit/entry_formatter.go b/audit/entry_formatter.go
+index a57f013..5b65387 100644
+--- a/audit/entry_formatter.go
++++ b/audit/entry_formatter.go
+@@ -14,7 +14,8 @@ import (
+ 	"strings"
+ 	"time"
+ 
+-	"github.com/go-jose/go-jose/v3/jwt"
++	jose "github.com/go-jose/go-jose/v4"
++	"github.com/go-jose/go-jose/v4/jwt"
+ 	"github.com/hashicorp/eventlogger"
+ 	"github.com/hashicorp/go-hclog"
+ 	nshelper "github.com/hashicorp/vault/helper/namespace"
+@@ -221,7 +222,13 @@ func parseVaultTokenFromJWT(token string) *string {
+ 		return nil
+ 	}
+ 
+-	parsedJWT, err := jwt.ParseSigned(token)
++	parsedJWT, err := jwt.ParseSigned(token, []jose.SignatureAlgorithm{
++		jose.EdDSA,
++		jose.RS256, jose.RS384, jose.RS512,
++		jose.PS256, jose.PS384, jose.PS512,
++		jose.ES256, jose.ES384, jose.ES512,
++		jose.HS256, jose.HS384, jose.HS512,
++	})
+ 	if err != nil {
+ 		return nil
+ 	}
+diff --git a/builtin/credential/okta/backend.go b/builtin/credential/okta/backend.go
+index 6f64186..4a520d0 100644
+--- a/builtin/credential/okta/backend.go
++++ b/builtin/credential/okta/backend.go
+@@ -13,7 +13,7 @@ import (
+ 	"github.com/hashicorp/vault/sdk/framework"
+ 	"github.com/hashicorp/vault/sdk/helper/cidrutil"
+ 	"github.com/hashicorp/vault/sdk/logical"
+-	"github.com/okta/okta-sdk-golang/v5/okta"
++	"github.com/okta/okta-sdk-golang/v6/okta"
+ 	"github.com/patrickmn/go-cache"
+ )
+ 
+@@ -369,13 +369,13 @@ func (b *backend) Login(ctx context.Context, req *logical.Request, username, pas
+ }
+ 
+ func (b *backend) getOktaGroups(ctx context.Context, client *okta.APIClient, user *okta.User) ([]string, error) {
+-	groups, resp, err := client.UserAPI.ListUserGroups(ctx, user.GetId()).Execute()
++	groups, resp, err := client.UserResourcesAPI.ListUserGroups(ctx, user.GetId()).Execute()
+ 	if err != nil {
+ 		return nil, err
+ 	}
+ 	oktaGroups := make([]string, 0, len(groups))
+ 	for _, group := range groups {
+-		oktaGroups = append(oktaGroups, group.Profile.GetName())
++		oktaGroups = append(oktaGroups, oktaGroupName(group.Profile))
+ 	}
+ 	for resp.HasNextPage() {
+ 		var nextGroups []*okta.Group
+@@ -384,7 +384,7 @@ func (b *backend) getOktaGroups(ctx context.Context, client *okta.APIClient, use
+ 			return nil, err
+ 		}
+ 		for _, group := range nextGroups {
+-			oktaGroups = append(oktaGroups, group.Profile.GetName())
++			oktaGroups = append(oktaGroups, oktaGroupName(group.Profile))
+ 		}
+ 	}
+ 	if b.Logger().IsDebug() {
+@@ -393,6 +393,21 @@ func (b *backend) getOktaGroups(ctx context.Context, client *okta.APIClient, use
+ 	return oktaGroups, nil
+ }
+ 
++// oktaGroupName reads the group name from whichever profile variant the v6 SDK
++// decoded. The v5 SDK exposed one profile type with the same "name" field.
++func oktaGroupName(profile *okta.GroupProfile) string {
++	switch {
++	case profile == nil:
++		return ""
++	case profile.OktaActiveDirectoryGroupProfile != nil:
++		return profile.OktaActiveDirectoryGroupProfile.GetName()
++	case profile.OktaUserGroupProfile != nil:
++		return profile.OktaUserGroupProfile.GetName()
++	default:
++		return ""
++	}
++}
++
+ const backendHelp = `
+ The Okta credential provider allows authentication querying,
+ checking username and password, and associating policies.  If an api token is
+diff --git a/builtin/credential/okta/path_config.go b/builtin/credential/okta/path_config.go
+index 39afe3b..1c7b98b 100644
+--- a/builtin/credential/okta/path_config.go
++++ b/builtin/credential/okta/path_config.go
+@@ -19,7 +19,7 @@ import (
+ 	"github.com/hashicorp/vault/sdk/framework"
+ 	"github.com/hashicorp/vault/sdk/helper/tokenutil"
+ 	"github.com/hashicorp/vault/sdk/logical"
+-	oktanew "github.com/okta/okta-sdk-golang/v5/okta"
++	oktanew "github.com/okta/okta-sdk-golang/v6/okta"
+ 	gocache "github.com/patrickmn/go-cache"
+ )
+ 
+diff --git a/builtin/logical/pki/acme_jws.go b/builtin/logical/pki/acme_jws.go
+index bbf7e99..64286a5 100644
+--- a/builtin/logical/pki/acme_jws.go
++++ b/builtin/logical/pki/acme_jws.go
+@@ -11,7 +11,7 @@ import (
+ 	"fmt"
+ 	"strings"
+ 
+-	"github.com/go-jose/go-jose/v3"
++	"github.com/go-jose/go-jose/v4"
+ )
+ 
+ var AllowedOuterJWSTypes = map[string]interface{}{
+@@ -26,6 +26,14 @@ var AllowedOuterJWSTypes = map[string]interface{}{
+ 	"ES512": true,
+ }
+ 
++var outerJWSSigAlgs = []jose.SignatureAlgorithm{
++	jose.RS256, jose.RS384, jose.RS512,
++	jose.PS256, jose.PS384, jose.PS512,
++	jose.ES256, jose.ES384, jose.ES512,
++}
++
++var eabJWSSigAlgs = []jose.SignatureAlgorithm{jose.HS256, jose.HS384, jose.HS512}
++
+ var AllowedEabJWSTypes = map[string]interface{}{
+ 	"HS256": true,
+ 	"HS384": true,
+@@ -146,7 +154,7 @@ func (c *jwsCtx) VerifyJWS(signature string) (map[string]interface{}, error) {
+ 	// > The JWS Unencoded Payload Option [RFC7797] MUST NOT be used
+ 	//
+ 	// This is validated by go-jose.
+-	sig, err := jose.ParseSigned(signature)
++	sig, err := jose.ParseSigned(signature, outerJWSSigAlgs)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("error parsing signature: %s: %w", err, ErrMalformed)
+ 	}
+@@ -236,7 +244,7 @@ func verifyEabPayload(acmeState *acmeState, ac *acmeContext, outer *jwsCtx, expe
+ 
+ 	// go-jose only seems to support compact signature encodings.
+ 	compactSig := fmt.Sprintf("%v.%v.%v", jwkBase64, payloadBase64, signatureBase64)
+-	sig, err := jose.ParseSigned(compactSig)
++	sig, err := jose.ParseSigned(compactSig, eabJWSSigAlgs)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("error parsing eab signature: %s: %w", err, ErrMalformed)
+ 	}
+diff --git a/command/agent/testing.go b/command/agent/testing.go
+index 9dca522..e095802 100644
+--- a/command/agent/testing.go
++++ b/command/agent/testing.go
+@@ -13,8 +13,8 @@ import (
+ 	"testing"
+ 	"time"
+ 
+-	"github.com/go-jose/go-jose/v3"
+-	"github.com/go-jose/go-jose/v3/jwt"
++	"github.com/go-jose/go-jose/v4"
++	"github.com/go-jose/go-jose/v4/jwt"
+ 	"github.com/hashicorp/vault/sdk/logical"
+ )
+ 
+@@ -54,7 +54,7 @@ func GetTestJWT(t *testing.T) (string, *ecdsa.PrivateKey) {
+ 		t.Fatal(err)
+ 	}
+ 
+-	raw, err := jwt.Signed(sig).Claims(cl).Claims(privateCl).CompactSerialize()
++	raw, err := jwt.Signed(sig).Claims(cl).Claims(privateCl).Serialize()
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+diff --git a/vault/identity_store_oidc.go b/vault/identity_store_oidc.go
+index 7ff7a8a..d846410 100644
+--- a/vault/identity_store_oidc.go
++++ b/vault/identity_store_oidc.go
+@@ -19,8 +19,8 @@ import (
+ 	"strings"
+ 	"time"
+ 
+-	"github.com/go-jose/go-jose/v3"
+-	"github.com/go-jose/go-jose/v3/jwt"
++	"github.com/go-jose/go-jose/v4"
++	"github.com/go-jose/go-jose/v4/jwt"
+ 	"github.com/hashicorp/go-hclog"
+ 	"github.com/hashicorp/go-secure-stdlib/base62"
+ 	"github.com/hashicorp/go-secure-stdlib/strutil"
+@@ -1227,8 +1227,8 @@ func (k *namedKey) signPayload(payload []byte) (string, error) {
+ 	if k.SigningKey == nil {
+ 		return "", fmt.Errorf("signing key is nil; rotate the key and try again")
+ 	}
+-	signingKey := jose.SigningKey{Key: k.SigningKey, Algorithm: jose.SignatureAlgorithm(k.Algorithm)}
+-	signer, err := jose.NewSigner(signingKey, &jose.SignerOptions{})
++	signingKey := jose.SigningKey{Key: k.SigningKey.Key, Algorithm: jose.SignatureAlgorithm(k.Algorithm)}
++	signer, err := jose.NewSigner(signingKey, (&jose.SignerOptions{}).WithHeader("kid", k.SigningKey.KeyID))
+ 	if err != nil {
+ 		return "", err
+ 	}
+@@ -1642,7 +1642,11 @@ func (i *IdentityStore) pathOIDCIntrospect(ctx context.Context, req *logical.Req
+ 	clientID := d.Get("client_id").(string)
+ 
+ 	// validate basic JWT structure
+-	parsedJWT, err := jwt.ParseSigned(rawIDToken)
++	parsedJWT, err := jwt.ParseSigned(rawIDToken, []jose.SignatureAlgorithm{
++		jose.RS256, jose.RS384, jose.RS512,
++		jose.ES256, jose.ES384, jose.ES512,
++		jose.EdDSA,
++	})
+ 	if err != nil {
+ 		return introspectionResp(fmt.Sprintf("error parsing token: %s", err.Error()))
+ 	}
+@@ -1682,7 +1686,7 @@ func (i *IdentityStore) pathOIDCIntrospect(ctx context.Context, req *logical.Req
+ 	}
+ 
+ 	if clientID != "" {
+-		expected.Audience = []string{clientID}
++		expected.AnyAudience = []string{clientID}
+ 	}
+ 
+ 	if claimsErr := claims.Validate(expected); claimsErr != nil {
+diff --git a/vault/identity_store_oidc_provider.go b/vault/identity_store_oidc_provider.go
+index 5716a03..0ec6c84 100644
+--- a/vault/identity_store_oidc_provider.go
++++ b/vault/identity_store_oidc_provider.go
+@@ -16,7 +16,7 @@ import (
+ 	"strings"
+ 	"time"
+ 
+-	"github.com/go-jose/go-jose/v3"
++	"github.com/go-jose/go-jose/v4"
+ 	"github.com/hashicorp/go-memdb"
+ 	"github.com/hashicorp/go-secure-stdlib/base62"
+ 	"github.com/hashicorp/go-secure-stdlib/strutil"
+diff --git a/vault/identity_store_oidc_provider_util.go b/vault/identity_store_oidc_provider_util.go
+index 8f76e83..efd8589 100644
+--- a/vault/identity_store_oidc_provider_util.go
++++ b/vault/identity_store_oidc_provider_util.go
+@@ -12,7 +12,7 @@ import (
+ 	"net/http"
+ 	"net/url"
+ 
+-	"github.com/go-jose/go-jose/v3"
++	"github.com/go-jose/go-jose/v4"
+ 	"github.com/hashicorp/go-secure-stdlib/strutil"
+ 	"github.com/hashicorp/vault/sdk/logical"
+ )
+diff --git a/vault/login_mfa.go b/vault/login_mfa.go
+index 3fd4de7..b4f6c08 100644
+--- a/vault/login_mfa.go
++++ b/vault/login_mfa.go
+@@ -40,7 +40,7 @@ import (
+ 	"github.com/hashicorp/vault/sdk/logical"
+ 	"github.com/hashicorp/vault/vault/quotas"
+ 	"github.com/mitchellh/mapstructure"
+-	"github.com/okta/okta-sdk-golang/v5/okta"
++	"github.com/okta/okta-sdk-golang/v6/okta"
+ 	"github.com/patrickmn/go-cache"
+ 	otplib "github.com/pquerna/otp"
+ 	totplib "github.com/pquerna/otp/totp"
+@@ -2170,7 +2170,7 @@ func (c *Core) validateOkta(ctx context.Context, mConfig *mfa.Config, username s
+ 		// the other ones are nil. This is (probably) because the structure of the returned JSON
+ 		// varies based on what the factor status is.
+ 		switch {
+-		case result.UserFactorPushTransactionWaiting != nil:
++		case result.UserFactorPushTransactionWaitingNoNMC != nil, result.UserFactorPushTransactionWaitingNMC != nil:
+ 		case result.UserFactorPushTransaction != nil:
+ 			return nil
+ 		case result.UserFactorPushTransactionRejected != nil:
+diff --git a/vault/wrapping.go b/vault/wrapping.go
+index 36b8abf..7935fd2 100644
+--- a/vault/wrapping.go
++++ b/vault/wrapping.go
+@@ -13,8 +13,8 @@ import (
+ 	"time"
+ 
+ 	"github.com/armon/go-metrics"
+-	"github.com/go-jose/go-jose/v3"
+-	"github.com/go-jose/go-jose/v3/jwt"
++	"github.com/go-jose/go-jose/v4"
++	"github.com/go-jose/go-jose/v4/jwt"
+ 	"github.com/hashicorp/vault/api"
+ 	"github.com/hashicorp/vault/helper/metricsutil"
+ 	"github.com/hashicorp/vault/helper/namespace"
+@@ -233,7 +233,7 @@ DONELISTHANDLING:
+ 			c.logger.Error("failed to create JWT builder", "error", err)
+ 			return nil, ErrInternalError
+ 		}
+-		ser, err := jwt.Signed(sig).Claims(claims).Claims(priClaims).CompactSerialize()
++		ser, err := jwt.Signed(sig).Claims(claims).Claims(priClaims).Serialize()
+ 		if err != nil {
+ 			c.tokenStore.revokeOrphan(ctx, te.ID)
+ 			c.logger.Error("failed to serialize JWT", "error", err)
+@@ -410,7 +410,7 @@ func (c *Core) validateWrappingToken(ctx context.Context, req *logical.Request)
+ 	// Check for it being a JWT. If it is, and it is valid, we extract the
+ 	// internal client token from it and use that during lookup.
+ 	if IsJWT(token) {
+-		parsedJWT, err := jwt.ParseSigned(token)
++		parsedJWT, err := jwt.ParseSigned(token, []jose.SignatureAlgorithm{jose.ES512})
+ 		if err != nil {
+ 			return false, fmt.Errorf("wrapping token could not be parsed: %w", err)
+ 		}
