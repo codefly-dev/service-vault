@@ -32,9 +32,9 @@ func TestCreateToRunDocker(t *testing.T) {
 
 func TestVaultImagePin(t *testing.T) {
 	require.Equal(t, "ghcr.io/codefly-dev/service-vault-runtime", image.Name)
-	require.Equal(t, "runtime-v2.0.3-patched.16", image.Tag)
-	require.Equal(t, "sha256:418b04bcfd26211ca40580c8a670cbe55f21e07a81b221f44eded37e8e7b8aa4", image.Digest)
-	require.Equal(t, "ghcr.io/codefly-dev/service-vault-runtime@sha256:418b04bcfd26211ca40580c8a670cbe55f21e07a81b221f44eded37e8e7b8aa4", image.FullName())
+	require.Equal(t, "runtime-v2.0.3-patched.17", image.Tag)
+	require.Equal(t, "sha256:7cc0209cb6ea962009f74a2fa0035102afac0089958ceeb8d5b691adfd07412e", image.Digest)
+	require.Equal(t, "ghcr.io/codefly-dev/service-vault-runtime@sha256:7cc0209cb6ea962009f74a2fa0035102afac0089958ceeb8d5b691adfd07412e", image.FullName())
 }
 
 // TestAgentVersion asserts the embedded agent identity actually resolves from
@@ -101,7 +101,7 @@ func TestVaultImageSBOM(t *testing.T) {
 	for module, version := range map[string]string{
 		"github.com/apache/thrift":      "v0.24.0",
 		"github.com/klauspost/compress": "v1.18.7",
-		"golang.org/x/net":              "v0.60.0",
+		"golang.org/x/net":              "v0.62.0",
 		"google.golang.org/grpc":        "v1.83.2",
 	} {
 		found := false

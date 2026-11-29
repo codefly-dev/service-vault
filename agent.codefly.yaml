@@ -4,7 +4,7 @@ name: vault
 version: 0.0.45
 source:
   directory: .
-  agent: codefly.dev/go:0.0.76
+  agent: codefly.dev/go:0.0.77
 release:
   owner: workflow
   workflow: releaser.yml
