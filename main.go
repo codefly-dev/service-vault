@@ -50,8 +50,8 @@ type Settings struct {
 
 var image = &resources.DockerImage{
 	Name:   "ghcr.io/codefly-dev/service-vault-runtime",
-	Tag:    "runtime-v2.0.3-patched.17",
-	Digest: "sha256:7cc0209cb6ea962009f74a2fa0035102afac0089958ceeb8d5b691adfd07412e",
+	Tag:    "runtime-v2.0.3-patched.18",
+	Digest: "sha256:22b463e44619a2dcaea120ad13ec38a82b7666c3e4d854b8762c9335acbac159",
 }
 
 type Service struct {
