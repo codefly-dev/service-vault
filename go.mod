@@ -3,7 +3,7 @@ module github.com/codefly-dev/service-vault
 go 1.27.4
 
 require (
-	github.com/codefly-dev/core v0.19.39
+	github.com/codefly-dev/core v0.19.41
 	github.com/codefly-dev/gortk v0.2.0
 	github.com/stretchr/testify v1.12.1
 	google.golang.org/grpc v1.85.0
