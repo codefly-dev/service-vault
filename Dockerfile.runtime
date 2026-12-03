@@ -81,10 +81,19 @@ LABEL org.opencontainers.image.description="HashiCorp Vault runtime rebuilt with
       org.opencontainers.image.title="Codefly Vault runtime" \
       org.opencontainers.image.version="${VAULT_VERSION}"
 ENV NAME=vault
+# The base ships busybox 1.37.0-r31 (CVE-2026-140044) and OpenSSL 3.5.9-r1
+# (CVE-2026-107494, CVE-2026-124709). apk upgrade brings in the fixed
+# revisions; the apk info lines fail the build if it did not, so a published
+# image cannot carry the vulnerable ones.
 RUN addgroup vault \
     && adduser -S -G vault vault \
     && apk upgrade --no-cache \
     && apk add --no-cache ca-certificates dumb-init libcap su-exec tzdata zlib \
+    && apk info -e 'busybox>=1.37.0-r32' \
+    && apk info -e 'busybox-binsh>=1.37.0-r32' \
+    && apk info -e 'ssl_client>=1.37.0-r32' \
+    && apk info -e 'libcrypto3>=3.5.10-r0' \
+    && apk info -e 'libssl3>=3.5.10-r0' \
     && mkdir -p /licenses /vault/config /vault/file /vault/logs \
     && chown -R vault:vault /vault
 COPY --from=source /src/LICENSE /licenses/LICENSE
